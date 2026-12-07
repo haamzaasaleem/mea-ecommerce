@@ -222,6 +222,13 @@
       </div>
     </footer>
     <a class="whatsapp" href="https://wa.me/${WHATSAPP}" target="_blank" rel="noopener" aria-label="Chat on WhatsApp">${ICON.wa}</a>
+    <div class="lb" id="lb" hidden role="dialog" aria-modal="true" aria-label="Photo viewer" data-lenis-prevent>
+      <div class="lb__top"><span class="lb__count"></span><button type="button" class="lb__close" aria-label="Close">${ICON.close}</button></div>
+      <button type="button" class="lb__nav lb__prev" aria-label="Previous photo">${ICON.left}</button>
+      <div class="lb__stage"><img class="lb__img" alt=""></div>
+      <button type="button" class="lb__nav lb__next" aria-label="Next photo">${ICON.right}</button>
+      <p class="lb__hint">Tap the photo to zoom</p>
+    </div>
     <div class="modal" id="sizeModal" aria-hidden="true"><div class="modal__backdrop" data-close></div><div class="modal__box" data-lenis-prevent role="dialog" aria-label="Size guide">
       <button class="icon-btn modal__close" data-close aria-label="Close">${ICON.close}</button>
       <h3>Size Guide</h3><p class="note">All measurements are in inches, taken flat. Shirt length is measured from shoulder to hem, pants length from waist to hem. Standard lengths are pre-selected; pick another length if you need it shorter or longer.</p>
@@ -477,6 +484,76 @@
     return { sel, validate };
   }
 
+  /* ---------- full-screen photo viewer ---------- */
+  const lb = { imgs: [], i: 0, zoom: false };
+  function lbZoom(on, x, y) {
+    lb.zoom = on;
+    const im = $("#lb .lb__img");
+    $("#lb .lb__stage").classList.toggle("is-zoom", on);
+    if (on && x != null) {
+      const r = im.getBoundingClientRect();
+      im.style.transformOrigin = `${((x - r.left) / r.width) * 100}% ${((y - r.top) / r.height) * 100}%`;
+    }
+    if (!on) im.style.transformOrigin = "50% 50%";
+  }
+  function lbShow(i) {
+    lb.i = (i + lb.imgs.length) % lb.imgs.length;
+    lbZoom(false);
+    $("#lb .lb__img").src = lb.imgs[lb.i];
+    $("#lb .lb__count").textContent = `${lb.i + 1} / ${lb.imgs.length}`;
+    $$("#lb .lb__nav").forEach((b) => (b.hidden = lb.imgs.length < 2));
+  }
+  function openLightbox(imgs, i = 0) {
+    lb.imgs = imgs;
+    const el = $("#lb");
+    el.hidden = false;
+    requestAnimationFrame(() => el.classList.add("is-open"));
+    document.body.classList.add("no-scroll");
+    if (lenis) lenis.stop();
+    lbShow(i);
+    $("#lb .lb__close").focus({ preventScroll: true });
+  }
+  function closeLightbox() {
+    const el = $("#lb");
+    if (!el || el.hidden) return false;
+    el.classList.remove("is-open");
+    setTimeout(() => { el.hidden = true; }, 250);
+    if (!openPanel) { document.body.classList.remove("no-scroll"); if (lenis) lenis.start(); }
+    return true;
+  }
+  function bindLightbox() {
+    const el = $("#lb"), st = $(".lb__stage", el), im = $(".lb__img", el);
+    $(".lb__close", el).onclick = closeLightbox;
+    $(".lb__prev", el).onclick = () => lbShow(lb.i - 1);
+    $(".lb__next", el).onclick = () => lbShow(lb.i + 1);
+    // tap/click the photo to zoom in where you tapped; tap the dark area to close
+    st.addEventListener("click", (e) => {
+      if (e.target !== im) { if (lb.zoom) lbZoom(false); else closeLightbox(); return; }
+      lbZoom(!lb.zoom, e.clientX, e.clientY);
+    });
+    const pan = (x, y) => {
+      const r = st.getBoundingClientRect();
+      im.style.transformOrigin = `${((x - r.left) / r.width) * 100}% ${((y - r.top) / r.height) * 100}%`;
+    };
+    st.addEventListener("mousemove", (e) => { if (lb.zoom) pan(e.clientX, e.clientY); });
+    // touch: swipe to change photo, swipe down to close, drag to look around while zoomed
+    let sx = null, sy = null;
+    st.addEventListener("touchstart", (e) => { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
+    st.addEventListener("touchmove", (e) => { if (lb.zoom) pan(e.touches[0].clientX, e.touches[0].clientY); }, { passive: true });
+    st.addEventListener("touchend", (e) => {
+      if (sx === null || lb.zoom) { sx = null; return; }
+      const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy;
+      if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) lbShow(lb.i + (dx < 0 ? 1 : -1));
+      else if (dy > 90) closeLightbox();
+      sx = null;
+    });
+    document.addEventListener("keydown", (e) => {
+      if (el.hidden) return;
+      if (e.key === "ArrowRight") lbShow(lb.i + 1);
+      if (e.key === "ArrowLeft") lbShow(lb.i - 1);
+    });
+  }
+
   /* ---------- quick shop panel ---------- */
   function openQuick(id) {
     const p = byId(id);
@@ -502,6 +579,7 @@
       $("#quickPrice").innerHTML = p.compare ? `<span class="sale">${money(now)}</span><s>${money(p.compare + addOn(p, opts.sel))}</s>` : money(now);
       $("#quickAdd").textContent = `Add to bag · ${money(now * qty)}`;
     };
+    $$("#quickBody .quick__gallery img").forEach((im, i) => im.addEventListener("click", () => openLightbox(p.images, i)));
     let opts;
     opts = bindOptions($("#quickBody"), p, () => opts && refresh());
     $$("#quickFoot [data-qd]").forEach((b) => (b.onclick = () => { qty = Math.max(1, Math.min(10, qty + +b.dataset.qd)); $("#quickQty").textContent = qty; refresh(); }));
@@ -548,7 +626,7 @@
       else if (t.dataset.toast) { e.preventDefault(); toast(t.dataset.toast); }
       else if (t.dataset.q) { $("#searchInput").value = t.dataset.q; renderSearch(t.dataset.q); }
     });
-    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !closeModal()) close(); });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !closeLightbox() && !closeModal()) close(); });
     // footer columns fold into accordions on phones
     if (matchMedia("(max-width: 760px)").matches) $$(".fcol").forEach((d) => d.removeAttribute("open"));
     $("#searchInput").addEventListener("input", (e) => renderSearch(e.target.value));
@@ -780,7 +858,9 @@
       <div class="gallery">
         <div class="gallery__thumbs">${p.images.map((s, i) => `<button type="button" class="${i ? "" : "is-active"}" data-i="${i}" aria-label="Image ${i + 1}"><img src="${s}" alt=""></button>`).join("")}</div>
         <div>
-          <div class="gallery__main" id="gMain"><div class="gallery__scroller" id="gScroll">${p.images.map((s, i) => `<img src="${s}" alt="${esc(p.title)} — image ${i + 1}" ${i ? 'loading="lazy"' : ""}>`).join("")}</div></div>
+          <div class="gallery__main" id="gMain"><div class="gallery__scroller" id="gScroll">${p.images.map((s, i) => `<img src="${s}" alt="${esc(p.title)} — image ${i + 1}" ${i ? 'loading="lazy"' : ""}>`).join("")}</div>
+            <button type="button" class="gallery__zoom" id="gZoom" aria-label="View photo full screen">${ICON.search}</button>
+            ${p.compare ? '<span class="gallery__badge">Sale</span>' : ""}</div>
           <div class="gallery__dots">${p.images.map((_, i) => `<span class="${i ? "" : "is-active"}"></span>`).join("")}</div>
         </div>
       </div>
@@ -823,13 +903,8 @@
     thumbs.forEach((t) => t.addEventListener("click", () => show(+t.dataset.i)));
     show(0);
     addEventListener("resize", () => show(active));
-    main.addEventListener("click", () => { if (isDesk()) main.classList.toggle("is-zoom"); });
-    main.addEventListener("mousemove", (e) => {
-      if (!main.classList.contains("is-zoom")) return;
-      const r = main.getBoundingClientRect();
-      $$("img", scroller)[active].style.transformOrigin = `${((e.clientX - r.left) / r.width) * 100}% ${((e.clientY - r.top) / r.height) * 100}%`;
-    });
-    main.addEventListener("mouseleave", () => main.classList.remove("is-zoom"));
+    const current = () => (isDesk() ? active : Math.round(scroller.scrollLeft / scroller.clientWidth));
+    main.addEventListener("click", () => openLightbox(p.images, current()));
     scroller.addEventListener("scroll", () => {
       const i = Math.round(scroller.scrollLeft / scroller.clientWidth);
       dots.forEach((d, j) => d.classList.toggle("is-active", j === i));
@@ -941,6 +1016,7 @@
 
   /* ---------- boot ---------- */
   renderChrome();
+  bindLightbox();
   initTransitions();
   bindGlobal();
   updateCount();
